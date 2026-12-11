@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>色割合 横棒ジェネレーター</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 720px;
+      margin: 32px auto;
+      padding: 0 16px;
+      color: #111;
+      background: #fff;
+    }
+    .row {
+      margin-bottom: 16px;
+    }
+    textarea {
+      width: 100%;
+      height: 130px;
+      font-family: monospace;
+      padding: 8px;
+      box-sizing: border-box;
+    }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 150px 1fr 64px;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 14px;
+    }
+    .track {
+      height: 18px;
+      background: #eee;
+    }
+    .fill {
+      height: 100%;
+    }
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .swatch {
+      width: 12px;
+      height: 12px;
+      flex: none;
+      border: 1px solid #999;
+    }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <input type="file" id="fileInput" accept="image/*" />
+    <label style="margin-left: 12px;">
+      <input type="checkbox" id="groupSameValue" checked /> 同じ数値をまとめて割合計算
+    </label>
+  </div>
+
+  <div class="row">
+    <textarea id="dataInput">A, #2563EB, 50
+B, #16A34A, 50
+C, #EAB308, 20
+D, #DC2626, 20</textarea>
+    <div style="margin-top: 8px;">
+      <button id="renderBtn">描画</button>
+    </div>
+  </div>
+
+  <div id="chart" class="row"></div>
+  <canvas id="canvas" style="display:none;"></canvas>
+
+  <script>
+    const fileInput = document.getElementById("fileInput");
+    const groupSameValue = document.getElementById("groupSameValue");
+    const dataInput = document.getElementById("dataInput");
+    const renderBtn = document.getElementById("renderBtn");
+    const chart = document.getElementById("chart");
+    const canvas = document.getElementById("canvas");
+
+    function toHex(r, g, b) {
+      return "#" + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("").toUpperCase();
+    }
+
+    function parseHex(s) {
+      if (!s) return null;
+      let h = s.trim().replace(/^#/, "");
+      if (/^[0-9a-fA-F]{3}$/.test(h)) h = h.split("").map(c => c + c).join("");
+      return /^[0-9a-fA-F]{6}$/.test(h) ? "#" + h.toUpperCase() : null;
+    }
+
+    function renderBars(items) {
+      const total = items.reduce((sum, x) => sum + x.value, 0);
+      if (!items.length || total <= 0) {
+        chart.innerHTML = "";
+        return;
+      }
+      chart.innerHTML = items.map(item => {
+        const pct = (item.value / total) * 100;
+        return `
+          <div class="bar-row">
+            <div class="meta" title="${item.label} (${item.hex})">
+              <span class="swatch" style="background:${item.hex}"></span>
+              <span>${item.label}</span>
+            </div>
+            <div class="track">
+              <div class="fill" style="width:${pct.toFixed(2)}%; background:${item.hex};"></div>
+            </div>
+            <div style="text-align:right;">${pct.toFixed(1)}%</div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function fromText() {
+      const lines = dataInput.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const rows = lines.map((line, i) => {
+        const parts = line.split(/[,\t]/).map(p => p.trim());
+        let label = "", hex = null, value = null;
+        for (const p of parts) {
+          const h = parseHex(p);
+          if (h && !hex) hex = h;
+          else if (p !== "" && !Number.isNaN(Number(p)) && value === null) value = Number(p);
+          else if (p && !label) label = p;
+        }
+        return {
+          label: label || hex || `項目${i + 1}`,
+          hex: hex || "#64748B",
+          value: value !== null && value >= 0 ? value : 1
+        };
+      });
+
+      if (groupSameValue.checked) {
+        const map = new Map();
+        for (const r of rows) {
+          const key = String(r.value);
+          if (!map.has(key)) {
+            map.set(key, { label: `値 ${r.value}`, hex: r.hex, value: 0 });
+          }
+          map.get(key).value += r.value;
+        }
+        renderBars([...map.values()]);
+      } else {
+        renderBars(rows);
+      }
+    }
+
+    fileInput.addEventListener("change", e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 160 / Math.max(img.width, img.height));
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const step = 32;
+        const counts = new Map();
+        for (let i = 0; i < px.length; i += 4) {
+          if (px[i + 3] < 128) continue;
+          const hex = toHex(
+            Math.floor(px[i] / step) * step,
+            Math.floor(px[i + 1] / step) * step,
+            Math.floor(px[i + 2] / step) * step
+          );
+          counts.set(hex, (counts.get(hex) || 0) + 1);
+        }
+        const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+        renderBars(top.map(([hex, value]) => ({ label: hex, hex, value })));
+      };
+      img.src = URL.createObjectURL(file);
+    });
+
+    renderBtn.addEventListener("click", fromText);
+    groupSameValue.addEventListener("change", fromText);
+    fromText();
+  </script>
+</body>
+</html>
