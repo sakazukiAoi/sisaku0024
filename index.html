@@ -98,6 +98,16 @@
       width: 90px;
       padding: 6px;
     }
+    .tolerance-box {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+      font-size: 14px;
+    }
+    .tolerance-box input[type="range"] {
+      width: 220px;
+    }
     button {
       padding: 6px 12px;
       cursor: pointer;
@@ -138,12 +148,16 @@
   <section id="drawPanel" class="panel">
     <div class="help">
       1. 色・名前・数値を入力します（行の追加・削除も可能）。<br />
-      2. 「同じ数値をまとめて100%計算」にチェックを入れると、同じ数値同士を合算して割合を出します。
+      2. 「同じ数値をまとめて100%計算」にチェックを入れると、近似値の許容範囲内の数値を合算して割合を出します。
     </div>
     <div class="row">
       <label>
         <input type="checkbox" id="groupSameValue" checked /> 同じ数値をまとめて100%計算
       </label>
+      <div class="tolerance-box">
+        <label for="toleranceRange">近似値の許容範囲: <strong id="toleranceVal">0</strong></label>
+        <input type="range" id="toleranceRange" min="0" max="100" step="1" value="0" />
+      </div>
     </div>
     <div id="drawRows" class="row"></div>
     <div class="row">
@@ -270,13 +284,15 @@
     const addRowBtn = document.getElementById("addRowBtn");
     const drawBtn = document.getElementById("drawBtn");
     const groupSameValue = document.getElementById("groupSameValue");
+    const toleranceRange = document.getElementById("toleranceRange");
+    const toleranceVal = document.getElementById("toleranceVal");
     const drawChart = document.getElementById("drawChart");
 
     const initialDrawData = [
       { label: "色A", hex: "#2563EB", value: 50 },
-      { label: "色B", hex: "#16A34A", value: 50 },
+      { label: "色B", hex: "#16A34A", value: 52 },
       { label: "色C", hex: "#EAB308", value: 20 },
-      { label: "色D", hex: "#DC2626", value: 20 }
+      { label: "色D", hex: "#DC2626", value: 23 }
     ];
 
     function createRowEl(item) {
@@ -295,6 +311,39 @@
       return div;
     }
 
+    function groupApproxValues(rows, tolerance) {
+      const groups = [];
+      for (const r of rows) {
+        const matched = groups.find(g => Math.abs(g.anchorValue - r.value) <= tolerance);
+        if (matched) {
+          matched.value += r.value;
+          matched.count += 1;
+          matched.maxValue = Math.max(matched.maxValue, r.value);
+          matched.minValue = Math.min(matched.minValue, r.value);
+        } else {
+          groups.push({
+            anchorValue: r.value,
+            minValue: r.value,
+            maxValue: r.value,
+            hex: r.hex,
+            value: r.value,
+            count: 1
+          });
+        }
+      }
+      return groups.map(g => {
+        const rangeLabel =
+          g.minValue === g.maxValue
+            ? `値 ${g.minValue}`
+            : `値 ${g.minValue}〜${g.maxValue}`;
+        return {
+          label: `${rangeLabel} (${g.count}件)`,
+          hex: g.hex,
+          value: g.value
+        };
+      });
+    }
+
     function renderDraw() {
       const rows = [...drawRows.querySelectorAll(".draw-row")].map((el, idx) => ({
         hex: el.querySelector(".row-color").value,
@@ -303,15 +352,8 @@
       }));
 
       if (groupSameValue.checked) {
-        const map = new Map();
-        for (const r of rows) {
-          const key = String(r.value);
-          if (!map.has(key)) {
-            map.set(key, { label: `数値 ${r.value}`, hex: r.hex, value: 0 });
-          }
-          map.get(key).value += r.value;
-        }
-        drawChart.innerHTML = buildStackedHtml([...map.values()]);
+        const tol = Number(toleranceRange.value) || 0;
+        drawChart.innerHTML = buildStackedHtml(groupApproxValues(rows, tol));
       } else {
         drawChart.innerHTML = buildStackedHtml(rows);
       }
@@ -323,6 +365,10 @@
     });
     drawBtn.addEventListener("click", renderDraw);
     groupSameValue.addEventListener("change", renderDraw);
+    toleranceRange.addEventListener("input", () => {
+      toleranceVal.textContent = toleranceRange.value;
+      renderDraw();
+    });
     renderDraw();
   </script>
 </body>
