@@ -84,19 +84,42 @@
       opacity: 0.45;
       text-decoration: line-through;
     }
-    .draw-row {
+    .ratio-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+    select {
+      padding: 6px 10px;
+      font-size: 14px;
+    }
+    .color-slot {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
       margin-bottom: 8px;
+      padding: 8px 10px;
+      border: 1px solid #ccc;
+      background: #fafafa;
+      font-size: 14px;
+      user-select: none;
+      cursor: grab;
     }
-    .draw-row input[type="text"] {
-      width: 150px;
-      padding: 6px;
+    .color-slot:active {
+      cursor: grabbing;
     }
-    .draw-row input[type="number"] {
-      width: 90px;
-      padding: 6px;
+    .color-slot.dragging {
+      opacity: 0.5;
+    }
+    .color-slot.drag-over {
+      outline: 2px solid #111;
+      background: #e6f0ff;
+    }
+    .drag-handle {
+      color: #444;
+      font-size: 16px;
+      padding: 0 4px;
     }
     .tolerance-box {
       display: flex;
@@ -121,23 +144,21 @@
 <body>
   <div class="tabs">
     <button class="tab-btn active" data-panel="extractPanel">抽出（画像から色取得）</button>
-    <button class="tab-btn" data-panel="drawPanel">描画（数値からグラフ作成）</button>
+    <button class="tab-btn" data-panel="drawPanel">描画（比率選択からグラフ作成）</button>
   </div>
 
-  <!-- 抽出タブ -->
   <section id="extractPanel" class="panel active">
     <div class="row">
       <input type="file" id="fileInput" accept="image/*" />
     </div>
     <div class="row tolerance-box">
-      <label for="colorTolerance">色の近似許容範囲: <strong id="colorToleranceVal">40</strong></label>
+      <label for="colorToleranceRange">色の近似許容範囲: <strong id="colorToleranceVal">40</strong></label>
       <input type="range" id="colorToleranceRange" min="0" max="150" step="5" value="40" />
     </div>
     <div class="help">
-      スライダーを大きくするほど近い色をまとめて抽出します。不要な色はチェックを外して再計算できます。
+      スライダーを大きくするほど近い色をまとめて抽出します。不要な色はチェックを外すと即座に除外されます。
     </div>
     <div class="row">
-      <button id="recalcBtn">非表示を除いて再計算</button>
       <button id="showAllBtn">すべて表示に戻す</button>
     </div>
 
@@ -146,21 +167,30 @@
     <canvas id="canvas" style="display:none;"></canvas>
   </section>
 
-  <!-- 描画タブ -->
   <section id="drawPanel" class="panel">
     <div class="help">
-      色・名前・数値を入力して、1本の積み上げ棒で割合を表示します。
+      色数と比率を選択し、行をドラッグして別の行にドロップすると色を交換します。比率の順序は固定です。
+    </div>
+    <div class="row ratio-controls">
+      <label>
+        色数:
+        <select id="colorCountSelect">
+          <option value="2">2色</option>
+          <option value="3" selected>3色</option>
+          <option value="4">4色</option>
+        </select>
+      </label>
+      <label>
+        比率:
+        <select id="ratioSelect"></select>
+      </label>
     </div>
     <div id="drawRows" class="row"></div>
-    <div class="row">
-      <button id="addRowBtn">+ 行を追加</button>
-      <button id="drawBtn">1本棒を描画</button>
-    </div>
     <div id="drawChart" class="row"></div>
   </section>
 
   <script>
-    // タブ切り替え
+    // ---------- タブ切り替え ----------
     document.querySelectorAll(".tab-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -171,7 +201,7 @@
       });
     });
 
-    // 共通: 1本積み上げバー描画
+    // ---------- 共通: 積み上げ棒のHTML生成 ----------
     function buildStackedHtml(items) {
       const total = items.reduce((s, x) => s + x.value, 0);
       if (!items.length || total <= 0) {
@@ -190,18 +220,17 @@
       return `<div class="stacked">${segs}</div><div class="legend">${legends}</div>`;
     }
 
-    // --- 抽出タブ処理 ---
+    // ---------- 抽出パネル ----------
     const fileInput = document.getElementById("fileInput");
     const colorToleranceRange = document.getElementById("colorToleranceRange");
     const colorToleranceVal = document.getElementById("colorToleranceVal");
-    const recalcBtn = document.getElementById("recalcBtn");
     const showAllBtn = document.getElementById("showAllBtn");
     const extractChart = document.getElementById("extractChart");
     const extractList = document.getElementById("extractList");
     const canvas = document.getElementById("canvas");
 
     let loadedImage = null;
-    let extractedColors = []; // { hex, count, visible }
+    let extractedColors = [];
 
     function toHex(r, g, b) {
       return "#" + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("").toUpperCase();
@@ -225,7 +254,7 @@
       const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
 
       const tolerance = Number(colorToleranceRange.value) || 0;
-      const clusters = []; // { r, g, b, count }
+      const clusters = [];
 
       for (let i = 0; i < px.length; i += 4) {
         if (px[i + 3] < 128) continue;
@@ -300,54 +329,181 @@
       if (loadedImage) extractFromLoadedImage();
     });
 
-    recalcBtn.addEventListener("click", renderExtract);
     showAllBtn.addEventListener("click", () => {
       extractedColors.forEach(c => { c.visible = true; });
       renderExtract();
     });
 
-    // --- 描画タブ処理 ---
+    // ---------- 描画パネル ----------
+    const PHI = (1 + Math.sqrt(5)) / 2;
+    const SQRT2 = Math.SQRT2;
+
+    const RATIO_PRESETS = {
+      2: [
+        { label: "1:2", values: [1, 2] },
+        { label: "1:√2", values: [1, SQRT2] },
+        { label: "1:φ", values: [1, PHI] },
+        { label: "1:3", values: [1, 3] },
+        { label: "1:4", values: [1, 4] },
+        { label: "1:5", values: [1, 5] }
+      ],
+      3: [
+        { label: "1:1:1", values: [1, 1, 1] },
+        { label: "1:1:2", values: [1, 1, 2] },
+        { label: "1:φ:φ^2", values: [1, PHI, PHI ** 2] },
+        { label: "1:2:2", values: [1, 2, 2] },
+        { label: "1:2:3", values: [1, 2, 3] },
+        { label: "1:2:4", values: [1, 2, 4] },
+        { label: "1:3:9", values: [1, 3, 9] }
+      ],
+      4: [
+        { label: "1:2:3:4", values: [1, 2, 3, 4] },
+        { label: "1:2:4:8", values: [1, 2, 4, 8] },
+        { label: "1:3:9:27", values: [1, 3, 9, 27] },
+        { label: "1:φ:φ^2:φ^3", values: [1, PHI, PHI ** 2, PHI ** 3] },
+        { label: "1:√2:2:2√2", values: [1, SQRT2, 2, 2 * SQRT2] },
+        { label: "1:1:2:3", values: [1, 1, 2, 3] },
+        { label: "1:2:3:6", values: [1, 2, 3, 6] },
+        { label: "1:2:4:12", values: [1, 2, 4, 12] }
+      ]
+    };
+
+    const DEFAULT_COLORS = ["#2563EB", "#16A34A", "#DC2626", "#D97706"];
+
+    const colorCountSelect = document.getElementById("colorCountSelect");
+    const ratioSelect = document.getElementById("ratioSelect");
     const drawRows = document.getElementById("drawRows");
-    const addRowBtn = document.getElementById("addRowBtn");
-    const drawBtn = document.getElementById("drawBtn");
     const drawChart = document.getElementById("drawChart");
 
-    const initialDrawData = [
-      { label: "メイン", hex: "#2563EB", value: 60 },
-      { label: "サブ", hex: "#16A34A", value: 30 },
-      { label: "アクセント", hex: "#DC2626", value: 10 }
-    ];
+    // slotColors が色の唯一の正。DOMから読み戻さない。
+    let slotColors = [...DEFAULT_COLORS];
+    let draggedIndex = null;
 
-    function createRowEl(item) {
-      const div = document.createElement("div");
-      div.className = "draw-row";
-      div.innerHTML = `
-        <input type="color" class="row-color" value="${item.hex}" />
-        <input type="text" class="row-label" value="${item.label}" placeholder="名前" />
-        <input type="number" class="row-value" value="${item.value}" min="0" step="any" placeholder="数値" />
-        <button type="button" class="del-row">削除</button>
-      `;
-      div.querySelector(".del-row").addEventListener("click", () => {
-        div.remove();
-        renderDraw();
+    function populateRatios(count) {
+      const list = RATIO_PRESETS[count] || [];
+      ratioSelect.innerHTML = list
+        .map((r, idx) => `<option value="${idx}">${r.label}</option>`)
+        .join("");
+    }
+
+    function getCurrentPreset() {
+      const count = Number(colorCountSelect.value);
+      const presets = RATIO_PRESETS[count] || [];
+      return presets[Number(ratioSelect.value)] || presets[0];
+    }
+
+    // 棒グラフだけを更新（行は作り直さない）
+    function updateChart() {
+      const preset = getCurrentPreset();
+      if (!preset) return;
+      const items = preset.values.map((val, idx) => {
+        const hex = slotColors[idx] || "#64748B";
+        return { hex, label: `枠${idx + 1} (${hex.toUpperCase()})`, value: val };
       });
-      return div;
+      drawChart.innerHTML = buildStackedHtml(items);
+    }
+
+    function swapColors(fromIdx, toIdx) {
+      const count = Number(colorCountSelect.value);
+      if (
+        Number.isNaN(fromIdx) || fromIdx === toIdx ||
+        fromIdx < 0 || toIdx < 0 || fromIdx >= count || toIdx >= count
+      ) return;
+      [slotColors[fromIdx], slotColors[toIdx]] = [slotColors[toIdx], slotColors[fromIdx]];
+      renderDraw();
+    }
+
+    function renderSlots(count, ratioValues) {
+      drawRows.innerHTML = "";
+      for (let i = 0; i < count; i++) {
+        const hex = slotColors[i] || "#64748B";
+        const ratioNum = Number(ratioValues[i]).toFixed(3).replace(/\.?0+$/, "");
+        const div = document.createElement("div");
+        div.className = "color-slot";
+        div.draggable = true;
+        div.innerHTML = `
+          <span class="drag-handle">⋮⋮</span>
+          <span>#${i + 1}</span>
+          <input type="color" class="slot-color" value="${hex}" draggable="false" />
+          <span class="hex-label">${hex.toUpperCase()}</span>
+          <span>比率枠 ${i + 1}: ${ratioNum}</span>
+        `;
+
+        const colorInput = div.querySelector(".slot-color");
+        colorInput.addEventListener("mousedown", e => e.stopPropagation());
+        colorInput.addEventListener("dragstart", e => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        // 色ピッカー操作時のみ slotColors を更新。行は再生成しないのでピッカーが閉じない。
+        colorInput.addEventListener("input", () => {
+          slotColors[i] = colorInput.value;
+          div.querySelector(".hex-label").textContent = colorInput.value.toUpperCase();
+          updateChart();
+        });
+
+        div.addEventListener("dragstart", e => {
+          draggedIndex = i;
+          div.classList.add("dragging");
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(i));
+          }
+        });
+
+        div.addEventListener("dragend", () => {
+          draggedIndex = null;
+          drawRows.querySelectorAll(".color-slot").forEach(el => {
+            el.classList.remove("dragging", "drag-over");
+          });
+        });
+
+        div.addEventListener("dragover", e => {
+          e.preventDefault();
+          if (e.dataTransfer) {
+            e.dataTransfer.dropEffect = "move";
+          }
+          drawRows.querySelectorAll(".color-slot").forEach(el => el.classList.remove("drag-over"));
+          if (draggedIndex !== i) {
+            div.classList.add("drag-over");
+          }
+        });
+
+        div.addEventListener("dragleave", e => {
+          if (!div.contains(e.relatedTarget)) {
+            div.classList.remove("drag-over");
+          }
+        });
+
+        div.addEventListener("drop", e => {
+          e.preventDefault();
+          div.classList.remove("drag-over");
+          const rawData = e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
+          const fromIdx = draggedIndex !== null ? draggedIndex : Number(rawData);
+          draggedIndex = null;
+          swapColors(fromIdx, i);
+        });
+
+        drawRows.appendChild(div);
+      }
     }
 
     function renderDraw() {
-      const rows = [...drawRows.querySelectorAll(".draw-row")].map((el, idx) => ({
-        hex: el.querySelector(".row-color").value,
-        label: el.querySelector(".row-label").value.trim() || `項目${idx + 1}`,
-        value: Math.max(0, Number(el.querySelector(".row-value").value) || 0)
-      }));
-      drawChart.innerHTML = buildStackedHtml(rows);
+      const count = Number(colorCountSelect.value);
+      const preset = getCurrentPreset();
+      if (!preset) return;
+      renderSlots(count, preset.values);
+      updateChart();
     }
 
-    initialDrawData.forEach(item => drawRows.appendChild(createRowEl(item)));
-    addRowBtn.addEventListener("click", () => {
-      drawRows.appendChild(createRowEl({ label: "", hex: "#64748B", value: 10 }));
+    colorCountSelect.addEventListener("change", () => {
+      populateRatios(Number(colorCountSelect.value));
+      renderDraw();
     });
-    drawBtn.addEventListener("click", renderDraw);
+
+    ratioSelect.addEventListener("change", renderDraw);
+
+    populateRatios(Number(colorCountSelect.value));
     renderDraw();
   </script>
 </body>
