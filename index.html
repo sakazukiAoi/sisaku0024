@@ -3,41 +3,59 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>1本積み上げ色割合ジェネレーター</title>
+  <title>色割合 抽出・描画ツール</title>
   <style>
     body {
       font-family: sans-serif;
       max-width: 720px;
-      margin: 32px auto;
+      margin: 28px auto;
       padding: 0 16px;
       color: #111;
       background: #fff;
     }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      border-bottom: 1px solid #ccc;
+      padding-bottom: 10px;
+      margin-bottom: 20px;
+    }
+    .tab-btn {
+      padding: 8px 16px;
+      cursor: pointer;
+      border: 1px solid #ccc;
+      background: #f5f5f5;
+    }
+    .tab-btn.active {
+      background: #111;
+      color: #fff;
+      border-color: #111;
+    }
+    .panel {
+      display: none;
+    }
+    .panel.active {
+      display: block;
+    }
     .row {
       margin-bottom: 14px;
-    }
-    textarea {
-      width: 100%;
-      height: 120px;
-      font-family: monospace;
-      padding: 8px;
-      box-sizing: border-box;
     }
     .stacked {
       display: flex;
       width: 100%;
-      height: 28px;
+      height: 30px;
       background: #eee;
+      border: 1px solid #ccc;
     }
     .seg {
       height: 100%;
     }
     .legend {
-      margin-top: 8px;
-      font-size: 13px;
+      margin-top: 10px;
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
+      font-size: 13px;
     }
     .legend-item {
       display: inline-flex;
@@ -45,102 +63,169 @@
       gap: 5px;
     }
     .swatch {
-      width: 10px;
-      height: 10px;
-      border: 1px solid #999;
+      width: 12px;
+      height: 12px;
+      border: 1px solid #888;
+      display: inline-block;
+    }
+    .extract-list {
+      margin-top: 12px;
+      border-top: 1px solid #eee;
+    }
+    .extract-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 4px;
+      border-bottom: 1px solid #eee;
+      font-size: 14px;
+    }
+    .extract-row.hidden-item {
+      opacity: 0.45;
+      text-decoration: line-through;
+    }
+    .draw-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .draw-row input[type="text"] {
+      width: 150px;
+      padding: 6px;
+    }
+    .draw-row input[type="number"] {
+      width: 90px;
+      padding: 6px;
+    }
+    button {
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    .help {
+      font-size: 13px;
+      color: #555;
+      margin: 6px 0 12px;
     }
   </style>
 </head>
 <body>
-  <div class="row">
-    <input type="file" id="fileInput" accept="image/*" />
-    <label style="margin-left: 12px;">
-      <input type="checkbox" id="groupSameValue" checked /> 同じ数値をまとめて割合計算
-    </label>
+  <div class="tabs">
+    <button class="tab-btn active" data-panel="extractPanel">抽出（画像から色取得）</button>
+    <button class="tab-btn" data-panel="drawPanel">描画（数値からグラフ作成）</button>
   </div>
 
-  <div class="row">
-    <textarea id="dataInput">A, #2563EB, 50
-B, #16A34A, 50
-C, #EAB308, 20
-D, #DC2626, 20</textarea>
-    <div style="margin-top: 8px;">
-      <button id="renderBtn">描画</button>
+  <!-- 抽出タブ -->
+  <section id="extractPanel" class="panel active">
+    <div class="row">
+      <input type="file" id="fileInput" accept="image/*" />
     </div>
-  </div>
+    <div class="help">
+      1. 画像を選ぶと色を抽出します。<br />
+      2. 除外したい色のチェックを外し、「非表示を除いて再計算」を押すと残りの色で100%を再計算します。
+    </div>
+    <div class="row">
+      <button id="recalcBtn">非表示を除いて再計算</button>
+      <button id="showAllBtn">すべて表示に戻す</button>
+    </div>
 
-  <div id="chart" class="row"></div>
-  <canvas id="canvas" style="display:none;"></canvas>
+    <div id="extractChart" class="row"></div>
+    <div id="extractList" class="extract-list"></div>
+    <canvas id="canvas" style="display:none;"></canvas>
+  </section>
+
+  <!-- 描画タブ -->
+  <section id="drawPanel" class="panel">
+    <div class="help">
+      1. 色・名前・数値を入力します（行の追加・削除も可能）。<br />
+      2. 「同じ数値をまとめて100%計算」にチェックを入れると、同じ数値同士を合算して割合を出します。
+    </div>
+    <div class="row">
+      <label>
+        <input type="checkbox" id="groupSameValue" checked /> 同じ数値をまとめて100%計算
+      </label>
+    </div>
+    <div id="drawRows" class="row"></div>
+    <div class="row">
+      <button id="addRowBtn">+ 行を追加</button>
+      <button id="drawBtn">1本棒を描画</button>
+    </div>
+    <div id="drawChart" class="row"></div>
+  </section>
 
   <script>
-    const fileInput = document.getElementById("fileInput");
-    const groupSameValue = document.getElementById("groupSameValue");
-    const dataInput = document.getElementById("dataInput");
-    const renderBtn = document.getElementById("renderBtn");
-    const chart = document.getElementById("chart");
-    const canvas = document.getElementById("canvas");
+    // タブ切り替え
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.panel).classList.add("active");
+        if (btn.dataset.panel === "drawPanel") renderDraw();
+      });
+    });
 
-    function toHex(r, g, b) {
-      return "#" + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("").toUpperCase();
-    }
-
-    function parseHex(s) {
-      if (!s) return null;
-      let h = s.trim().replace(/^#/, "");
-      if (/^[0-9a-fA-F]{3}$/.test(h)) h = h.split("").map(c => c + c).join("");
-      return /^[0-9a-fA-F]{6}$/.test(h) ? "#" + h.toUpperCase() : null;
-    }
-
-    function renderStacked(items) {
-      const total = items.reduce((sum, x) => sum + x.value, 0);
+    // 共通: 1本積み上げバー描画
+    function buildStackedHtml(items) {
+      const total = items.reduce((s, x) => s + x.value, 0);
       if (!items.length || total <= 0) {
-        chart.innerHTML = "";
-        return;
+        return `<div class="help">表示できるデータがありません。</div>`;
       }
       const mapped = items.map(item => ({
         ...item,
         pct: (item.value / total) * 100
       }));
-      const bars = mapped.map(m =>
+      const segs = mapped.map(m =>
         `<div class="seg" style="width:${m.pct.toFixed(2)}%; background:${m.hex};" title="${m.label}: ${m.pct.toFixed(1)}%"></div>`
       ).join("");
       const legends = mapped.map(m =>
-        `<span class="legend-item"><span class="swatch" style="background:${m.hex};"></span>${m.label} ${m.pct.toFixed(1)}%</span>`
+        `<span class="legend-item"><span class="swatch" style="background:${m.hex};"></span>${m.label} (${m.pct.toFixed(1)}%)</span>`
       ).join("");
-      chart.innerHTML = `<div class="stacked">${bars}</div><div class="legend">${legends}</div>`;
+      return `<div class="stacked">${segs}</div><div class="legend">${legends}</div>`;
     }
 
-    function fromText() {
-      const lines = dataInput.value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      const rows = lines.map((line, i) => {
-        const parts = line.split(/[,\t]/).map(p => p.trim());
-        let label = "", hex = null, value = null;
-        for (const p of parts) {
-          const h = parseHex(p);
-          if (h && !hex) hex = h;
-          else if (p !== "" && !Number.isNaN(Number(p)) && value === null) value = Number(p);
-          else if (p && !label) label = p;
-        }
-        return {
-          label: label || hex || `項目${i + 1}`,
-          hex: hex || "#64748B",
-          value: value !== null && value >= 0 ? value : 1
-        };
-      });
+    // --- 抽出タブ処理 ---
+    const fileInput = document.getElementById("fileInput");
+    const recalcBtn = document.getElementById("recalcBtn");
+    const showAllBtn = document.getElementById("showAllBtn");
+    const extractChart = document.getElementById("extractChart");
+    const extractList = document.getElementById("extractList");
+    const canvas = document.getElementById("canvas");
 
-      if (groupSameValue.checked) {
-        const map = new Map();
-        for (const r of rows) {
-          const key = String(r.value);
-          if (!map.has(key)) {
-            map.set(key, { label: `値 ${r.value}`, hex: r.hex, value: 0 });
-          }
-          map.get(key).value += r.value;
-        }
-        renderStacked([...map.values()]);
-      } else {
-        renderStacked(rows);
-      }
+    let extractedColors = []; // { hex, count, visible }
+
+    function toHex(r, g, b) {
+      return "#" + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("").toUpperCase();
+    }
+
+    function renderExtract() {
+      const active = extractedColors
+        .filter(c => c.visible)
+        .map(c => ({ label: c.hex, hex: c.hex, value: c.count }));
+      extractChart.innerHTML = buildStackedHtml(active);
+
+      const activeTotal = active.reduce((s, x) => s + x.value, 0);
+      extractList.innerHTML = extractedColors.map((c, idx) => {
+        const pct = c.visible && activeTotal > 0 ? ((c.count / activeTotal) * 100).toFixed(1) : "非表示";
+        return `
+          <div class="extract-row ${c.visible ? "" : "hidden-item"}">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+              <input type="checkbox" data-idx="${idx}" ${c.visible ? "checked" : ""} />
+              <span class="swatch" style="background:${c.hex};"></span>
+              <span>${c.hex}</span>
+            </label>
+            <span>${c.visible ? pct + "%" : "除外中"}</span>
+          </div>
+        `;
+      }).join("");
+
+      extractList.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.addEventListener("change", e => {
+          const i = Number(e.target.dataset.idx);
+          extractedColors[i].visible = e.target.checked;
+          renderExtract();
+        });
+      });
     }
 
     fileInput.addEventListener("change", e => {
@@ -165,15 +250,80 @@ D, #DC2626, 20</textarea>
           );
           counts.set(hex, (counts.get(hex) || 0) + 1);
         }
-        const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
-        renderStacked(top.map(([hex, value]) => ({ label: hex, hex, value })));
+        extractedColors = [...counts.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 10)
+          .map(([hex, count]) => ({ hex, count, visible: true }));
+        renderExtract();
       };
       img.src = URL.createObjectURL(file);
     });
 
-    renderBtn.addEventListener("click", fromText);
-    groupSameValue.addEventListener("change", fromText);
-    fromText();
+    recalcBtn.addEventListener("click", renderExtract);
+    showAllBtn.addEventListener("click", () => {
+      extractedColors.forEach(c => { c.visible = true; });
+      renderExtract();
+    });
+
+    // --- 描画タブ処理 ---
+    const drawRows = document.getElementById("drawRows");
+    const addRowBtn = document.getElementById("addRowBtn");
+    const drawBtn = document.getElementById("drawBtn");
+    const groupSameValue = document.getElementById("groupSameValue");
+    const drawChart = document.getElementById("drawChart");
+
+    const initialDrawData = [
+      { label: "色A", hex: "#2563EB", value: 50 },
+      { label: "色B", hex: "#16A34A", value: 50 },
+      { label: "色C", hex: "#EAB308", value: 20 },
+      { label: "色D", hex: "#DC2626", value: 20 }
+    ];
+
+    function createRowEl(item) {
+      const div = document.createElement("div");
+      div.className = "draw-row";
+      div.innerHTML = `
+        <input type="color" class="row-color" value="${item.hex}" />
+        <input type="text" class="row-label" value="${item.label}" placeholder="名前" />
+        <input type="number" class="row-value" value="${item.value}" min="0" step="any" placeholder="数値" />
+        <button type="button" class="del-row">削除</button>
+      `;
+      div.querySelector(".del-row").addEventListener("click", () => {
+        div.remove();
+        renderDraw();
+      });
+      return div;
+    }
+
+    function renderDraw() {
+      const rows = [...drawRows.querySelectorAll(".draw-row")].map((el, idx) => ({
+        hex: el.querySelector(".row-color").value,
+        label: el.querySelector(".row-label").value.trim() || `項目${idx + 1}`,
+        value: Math.max(0, Number(el.querySelector(".row-value").value) || 0)
+      }));
+
+      if (groupSameValue.checked) {
+        const map = new Map();
+        for (const r of rows) {
+          const key = String(r.value);
+          if (!map.has(key)) {
+            map.set(key, { label: `数値 ${r.value}`, hex: r.hex, value: 0 });
+          }
+          map.get(key).value += r.value;
+        }
+        drawChart.innerHTML = buildStackedHtml([...map.values()]);
+      } else {
+        drawChart.innerHTML = buildStackedHtml(rows);
+      }
+    }
+
+    initialDrawData.forEach(item => drawRows.appendChild(createRowEl(item)));
+    addRowBtn.addEventListener("click", () => {
+      drawRows.appendChild(createRowEl({ label: "", hex: "#64748B", value: 10 }));
+    });
+    drawBtn.addEventListener("click", renderDraw);
+    groupSameValue.addEventListener("change", renderDraw);
+    renderDraw();
   </script>
 </body>
 </html>
