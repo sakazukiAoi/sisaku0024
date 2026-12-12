@@ -102,7 +102,6 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      margin-top: 8px;
       font-size: 14px;
     }
     .tolerance-box input[type="range"] {
@@ -130,9 +129,12 @@
     <div class="row">
       <input type="file" id="fileInput" accept="image/*" />
     </div>
+    <div class="row tolerance-box">
+      <label for="colorTolerance">色の近似許容範囲: <strong id="colorToleranceVal">40</strong></label>
+      <input type="range" id="colorToleranceRange" min="0" max="150" step="5" value="40" />
+    </div>
     <div class="help">
-      1. 画像を選ぶと色を抽出します。<br />
-      2. 除外したい色のチェックを外し、「非表示を除いて再計算」を押すと残りの色で100%を再計算します。
+      スライダーを大きくするほど近い色をまとめて抽出します。不要な色はチェックを外して再計算できます。
     </div>
     <div class="row">
       <button id="recalcBtn">非表示を除いて再計算</button>
@@ -147,17 +149,7 @@
   <!-- 描画タブ -->
   <section id="drawPanel" class="panel">
     <div class="help">
-      1. 色・名前・数値を入力します（行の追加・削除も可能）。<br />
-      2. 「同じ数値をまとめて100%計算」にチェックを入れると、近似値の許容範囲内の数値を合算して割合を出します。
-    </div>
-    <div class="row">
-      <label>
-        <input type="checkbox" id="groupSameValue" checked /> 同じ数値をまとめて100%計算
-      </label>
-      <div class="tolerance-box">
-        <label for="toleranceRange">近似値の許容範囲: <strong id="toleranceVal">0</strong></label>
-        <input type="range" id="toleranceRange" min="0" max="100" step="1" value="0" />
-      </div>
+      色・名前・数値を入力して、1本の積み上げ棒で割合を表示します。
     </div>
     <div id="drawRows" class="row"></div>
     <div class="row">
@@ -200,16 +192,66 @@
 
     // --- 抽出タブ処理 ---
     const fileInput = document.getElementById("fileInput");
+    const colorToleranceRange = document.getElementById("colorToleranceRange");
+    const colorToleranceVal = document.getElementById("colorToleranceVal");
     const recalcBtn = document.getElementById("recalcBtn");
     const showAllBtn = document.getElementById("showAllBtn");
     const extractChart = document.getElementById("extractChart");
     const extractList = document.getElementById("extractList");
     const canvas = document.getElementById("canvas");
 
+    let loadedImage = null;
     let extractedColors = []; // { hex, count, visible }
 
     function toHex(r, g, b) {
       return "#" + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("").toUpperCase();
+    }
+
+    function colorDist(a, b) {
+      return Math.sqrt(
+        (a.r - b.r) ** 2 +
+        (a.g - b.g) ** 2 +
+        (a.b - b.b) ** 2
+      );
+    }
+
+    function extractFromLoadedImage() {
+      if (!loadedImage) return;
+      const scale = Math.min(1, 160 / Math.max(loadedImage.width, loadedImage.height));
+      canvas.width = Math.max(1, Math.round(loadedImage.width * scale));
+      canvas.height = Math.max(1, Math.round(loadedImage.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(loadedImage, 0, 0, canvas.width, canvas.height);
+      const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+
+      const tolerance = Number(colorToleranceRange.value) || 0;
+      const clusters = []; // { r, g, b, count }
+
+      for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3] < 128) continue;
+        const r = px[i], g = px[i + 1], b = px[i + 2];
+        const hit = clusters.find(c => colorDist(c, { r, g, b }) <= tolerance);
+        if (hit) {
+          const nextCount = hit.count + 1;
+          hit.r = (hit.r * hit.count + r) / nextCount;
+          hit.g = (hit.g * hit.count + g) / nextCount;
+          hit.b = (hit.b * hit.count + b) / nextCount;
+          hit.count = nextCount;
+        } else {
+          clusters.push({ r, g, b, count: 1 });
+        }
+      }
+
+      extractedColors = clusters
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 10)
+        .map(c => ({
+          hex: toHex(c.r, c.g, c.b),
+          count: c.count,
+          visible: true
+        }));
+
+      renderExtract();
     }
 
     function renderExtract() {
@@ -247,30 +289,15 @@
       if (!file) return;
       const img = new Image();
       img.onload = () => {
-        const scale = Math.min(1, 160 / Math.max(img.width, img.height));
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-        const step = 32;
-        const counts = new Map();
-        for (let i = 0; i < px.length; i += 4) {
-          if (px[i + 3] < 128) continue;
-          const hex = toHex(
-            Math.floor(px[i] / step) * step,
-            Math.floor(px[i + 1] / step) * step,
-            Math.floor(px[i + 2] / step) * step
-          );
-          counts.set(hex, (counts.get(hex) || 0) + 1);
-        }
-        extractedColors = [...counts.entries()]
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 10)
-          .map(([hex, count]) => ({ hex, count, visible: true }));
-        renderExtract();
+        loadedImage = img;
+        extractFromLoadedImage();
       };
       img.src = URL.createObjectURL(file);
+    });
+
+    colorToleranceRange.addEventListener("input", () => {
+      colorToleranceVal.textContent = colorToleranceRange.value;
+      if (loadedImage) extractFromLoadedImage();
     });
 
     recalcBtn.addEventListener("click", renderExtract);
@@ -283,16 +310,12 @@
     const drawRows = document.getElementById("drawRows");
     const addRowBtn = document.getElementById("addRowBtn");
     const drawBtn = document.getElementById("drawBtn");
-    const groupSameValue = document.getElementById("groupSameValue");
-    const toleranceRange = document.getElementById("toleranceRange");
-    const toleranceVal = document.getElementById("toleranceVal");
     const drawChart = document.getElementById("drawChart");
 
     const initialDrawData = [
-      { label: "色A", hex: "#2563EB", value: 50 },
-      { label: "色B", hex: "#16A34A", value: 52 },
-      { label: "色C", hex: "#EAB308", value: 20 },
-      { label: "色D", hex: "#DC2626", value: 23 }
+      { label: "メイン", hex: "#2563EB", value: 60 },
+      { label: "サブ", hex: "#16A34A", value: 30 },
+      { label: "アクセント", hex: "#DC2626", value: 10 }
     ];
 
     function createRowEl(item) {
@@ -311,52 +334,13 @@
       return div;
     }
 
-    function groupApproxValues(rows, tolerance) {
-      const groups = [];
-      for (const r of rows) {
-        const matched = groups.find(g => Math.abs(g.anchorValue - r.value) <= tolerance);
-        if (matched) {
-          matched.value += r.value;
-          matched.count += 1;
-          matched.maxValue = Math.max(matched.maxValue, r.value);
-          matched.minValue = Math.min(matched.minValue, r.value);
-        } else {
-          groups.push({
-            anchorValue: r.value,
-            minValue: r.value,
-            maxValue: r.value,
-            hex: r.hex,
-            value: r.value,
-            count: 1
-          });
-        }
-      }
-      return groups.map(g => {
-        const rangeLabel =
-          g.minValue === g.maxValue
-            ? `値 ${g.minValue}`
-            : `値 ${g.minValue}〜${g.maxValue}`;
-        return {
-          label: `${rangeLabel} (${g.count}件)`,
-          hex: g.hex,
-          value: g.value
-        };
-      });
-    }
-
     function renderDraw() {
       const rows = [...drawRows.querySelectorAll(".draw-row")].map((el, idx) => ({
         hex: el.querySelector(".row-color").value,
         label: el.querySelector(".row-label").value.trim() || `項目${idx + 1}`,
         value: Math.max(0, Number(el.querySelector(".row-value").value) || 0)
       }));
-
-      if (groupSameValue.checked) {
-        const tol = Number(toleranceRange.value) || 0;
-        drawChart.innerHTML = buildStackedHtml(groupApproxValues(rows, tol));
-      } else {
-        drawChart.innerHTML = buildStackedHtml(rows);
-      }
+      drawChart.innerHTML = buildStackedHtml(rows);
     }
 
     initialDrawData.forEach(item => drawRows.appendChild(createRowEl(item)));
@@ -364,11 +348,6 @@
       drawRows.appendChild(createRowEl({ label: "", hex: "#64748B", value: 10 }));
     });
     drawBtn.addEventListener("click", renderDraw);
-    groupSameValue.addEventListener("change", renderDraw);
-    toleranceRange.addEventListener("input", () => {
-      toleranceVal.textContent = toleranceRange.value;
-      renderDraw();
-    });
     renderDraw();
   </script>
 </body>
